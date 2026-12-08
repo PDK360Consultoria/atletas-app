@@ -1,0 +1,13 @@
+{
+  "name": "runiqx",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Runiqx: app de treino de corrida (Node puro, sem dependencias)",
+  "main": "server.js",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "node --experimental-sqlite server.js"
+  }
+}
