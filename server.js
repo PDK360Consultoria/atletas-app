@@ -12,6 +12,7 @@ const { parseActivityFile } = require('./lib/gpx');
 const { analyzeActivity } = require('./lib/anthropic');
 const aicontext = require('./lib/aicontext');
 const strava = require('./lib/strava');
+const { runStravaCleanup } = require('./lib/strava_cleanup'); // TEMPORARY
 const { computeEvolution, computeMedals, detectPersonalRecord, computeWeeklyStreak } = require('./lib/stats');
 const plansLib = require('./lib/plans');
 const { buildContext, buildActivityFocusContext, buildVoiceInstructions, streamChatWithAssistant, computeHumanDelayMs } = require('./lib/assistant');
@@ -164,6 +165,10 @@ const BOMDIA_LINES = {
 };
 const bomdiaVoiceCache = new Map(); // line -> Promise<Buffer>
 
+// TEMPORARY: state for POST /internal/strava-cleanup (resets on restart/deploy).
+let stravaCleanupDone = false;
+let stravaCleanupRunning = false;
+
 async function handle(req, res) {
   const parsed = url.parse(req.url, true);
   const pathname = decodeURIComponent(parsed.pathname);
@@ -222,6 +227,32 @@ async function handle(req, res) {
   }
 
   const user = getUserFromToken(cookies.session);
+
+  // TEMPORARY ops route (remove after use): revokes all Strava connections.
+  // Hidden (404) unless POST, not yet done, and x-cleanup-token matches.
+  if (pathname === '/internal/strava-cleanup') {
+    if (stravaCleanupDone || stravaCleanupRunning || method !== 'POST') return notFound(res);
+    const expected = String(process.env.STRAVA_CLEANUP_TOKEN || '');
+    const given = req.headers['x-cleanup-token'];
+    if (!expected || typeof given !== 'string') return notFound(res);
+    const a = Buffer.from(given);
+    const b = Buffer.from(expected);
+    if (a.length !== b.length || !crypto.timingSafeEqual(a, b)) return notFound(res);
+    stravaCleanupRunning = true;
+    try {
+      const out = await runStravaCleanup(db, strava);
+      if (out.failed === 0) stravaCleanupDone = true;
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify(out));
+    } catch (e) {
+      console.error('strava-cleanup: fatal error');
+      res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' });
+      return res.end(JSON.stringify({ error: 'cleanup_failed' }));
+    } finally {
+      stravaCleanupRunning = false;
+    }
+  }
+
   const isForm = method === 'POST' && (req.headers['content-type'] || '').includes('application/x-www-form-urlencoded');
   const isMultipart = method === 'POST' && (req.headers['content-type'] || '').includes('multipart/form-data');
 
